@@ -269,6 +269,16 @@ class TerminalInput:
 
 
 class PolicyInference:
+    def _open_session(self, path: str):
+        if self.backend == "onnxruntime":
+            sess = ort.InferenceSession(path)
+        else:
+            from mjlab_microduck.intel.openvino import create_policy_session
+
+            sess = create_policy_session(path, backend=self.backend, ov_device=self.ov_device)
+        self._loaded_sessions.append(sess)
+        return sess
+
     def __init__(self, model, data, walking_onnx_path=None, action_scale=1.0, bam_ctrl=None,
                  delay_min_lag=0, delay_max_lag=0,
                  standing_onnx_path=None, switch_threshold=0.05,
@@ -277,7 +287,8 @@ class PolicyInference:
                  sitstand_onnx_path=None,
                  kick_left_onnx_path=None, kick_right_onnx_path=None,
                  roulade_onnx_path=None, mouth_owner=None,
-                 kick_duration=3.0, roulade_duration=2.0):
+                 kick_duration=3.0, roulade_duration=2.0,
+                 backend="onnxruntime", ov_device="CPU"):
         self.bam_ctrl = bam_ctrl  # bam.mujoco.MujocoController (None = legacy position actuators)
         self.bam_delay = None  # BamCommandDelay in front of bam_ctrl (set in main)
         self.model = model
@@ -287,6 +298,9 @@ class PolicyInference:
         self.delay_min_lag = delay_min_lag
         self.delay_max_lag = delay_max_lag
         self.switch_threshold = switch_threshold
+        self.backend = backend
+        self.ov_device = ov_device
+        self._loaded_sessions = []
         # When True: emit the unified 13D command vector and treat head_offset /
         # body_cmd as policy COMMANDS (no add to ctrl, no joint_pos correction).
         # When False: legacy behaviour (3D command, head_offset added to ctrl[5:9]).
@@ -296,8 +310,8 @@ class PolicyInference:
         self.walking_session = None
         self.default_gait_period_from_onnx = None
         if walking_onnx_path:
-            print(f"Loading walking policy from: {walking_onnx_path}")
-            self.walking_session = ort.InferenceSession(walking_onnx_path)
+            print(f"Loading walking policy from: {walking_onnx_path} (backend={self.backend})")
+            self.walking_session = self._open_session(walking_onnx_path)
             w_input_shape = self.walking_session.get_inputs()[0].shape
             w_output_shape = self.walking_session.get_outputs()[0].shape
             print(f"Walking policy input: {self.walking_session.get_inputs()[0].name}, shape: {w_input_shape}")
@@ -316,7 +330,7 @@ class PolicyInference:
         self.standing_session = None
         if standing_onnx_path:
             print(f"\nLoading standing policy from: {standing_onnx_path}")
-            self.standing_session = ort.InferenceSession(standing_onnx_path)
+            self.standing_session = self._open_session(standing_onnx_path)
             s_input_shape = self.standing_session.get_inputs()[0].shape
             s_output_shape = self.standing_session.get_outputs()[0].shape
             print(f"Standing policy input: {self.standing_session.get_inputs()[0].name}, shape: {s_input_shape}")
@@ -331,7 +345,7 @@ class PolicyInference:
         self.ground_pick_period = ground_pick_period
         if ground_pick_onnx_path:
             print(f"\nLoading ground pick policy from: {ground_pick_onnx_path}")
-            self.ground_pick_session = ort.InferenceSession(ground_pick_onnx_path)
+            self.ground_pick_session = self._open_session(ground_pick_onnx_path)
             gp_input_shape = self.ground_pick_session.get_inputs()[0].shape
             print(f"Ground pick policy input shape: {gp_input_shape}")
 
@@ -349,7 +363,7 @@ class PolicyInference:
             raise ValueError("Provide only one of --sit / --sitstand")
         if sit_onnx_path:
             print(f"\nLoading sit policy from: {sit_onnx_path}")
-            self.sit_session = ort.InferenceSession(sit_onnx_path)
+            self.sit_session = self._open_session(sit_onnx_path)
             sit_input_shape = self.sit_session.get_inputs()[0].shape
             print(f"Sit policy input shape: {sit_input_shape}")
         elif sitstand_onnx_path:
@@ -358,7 +372,7 @@ class PolicyInference:
                     "--sitstand policies use the unified 13D command obs (61D); run with --new-cmd-obs"
                 )
             print(f"\nLoading sitstand policy from: {sitstand_onnx_path}")
-            self.sit_session = ort.InferenceSession(sitstand_onnx_path)
+            self.sit_session = self._open_session(sitstand_onnx_path)
             self.is_sitstand = True
             ss_input_shape = self.sit_session.get_inputs()[0].shape
             print(f"Sitstand policy input shape: {ss_input_shape}")
@@ -368,7 +382,7 @@ class PolicyInference:
         self.slope_mode = False
         if slope_onnx_path:
             print(f"\nLoading slope policy from: {slope_onnx_path}")
-            self.slope_session = ort.InferenceSession(slope_onnx_path)
+            self.slope_session = self._open_session(slope_onnx_path)
             sl_input_shape = self.slope_session.get_inputs()[0].shape
             print(f"Slope policy input shape: {sl_input_shape}")
 
@@ -394,7 +408,7 @@ class PolicyInference:
                     "command obs (61D); run with --new-cmd-obs"
                 )
             print(f"\nLoading {name} policy from: {path}")
-            self.behavior_sessions[name] = ort.InferenceSession(path)
+            self.behavior_sessions[name] = self._open_session(path)
             self.behavior_durations[name] = duration
             print(f"{name} policy input shape: {self.behavior_sessions[name].get_inputs()[0].shape}"
                   f"  (auto-return after {duration:.1f}s)")
@@ -448,8 +462,7 @@ class PolicyInference:
         # (64-D -> 15, or 14 on a mouthless model) drives everything.
         act_names = [mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_ACTUATOR, i) for i in range(model.nu)]
         policy_act_dims = {
-            int(sess.get_outputs()[0].shape[-1]) for sess in vars(self).values()
-            if isinstance(sess, ort.InferenceSession)
+            int(sess.get_outputs()[0].shape[-1]) for sess in self._loaded_sessions
         }
         if len(policy_act_dims) > 1:
             raise ValueError(f"loaded policies disagree on the action size: {sorted(policy_act_dims)}")
@@ -1386,6 +1399,11 @@ def main():
                              "simulated legs (perfect IMU) and print each set's error against the "
                              "true trunk pose every second and at exit. Drives the robot around to "
                              "compare drift; combine with --odom-anchor-points to see each anchor.")
+    parser.add_argument("--backend", choices=("onnxruntime", "openvino"), default="onnxruntime",
+                        help="Policy inference runtime: 'onnxruntime' (default) or 'openvino' "
+                             "(Intel CPU, Arc GPU, AI Boost NPU).")
+    parser.add_argument("--ov-device", type=str, default="CPU",
+                        help="OpenVINO device when --backend openvino is set (e.g. CPU, GPU, NPU, AUTO).")
     args = parser.parse_args()
 
     if not args.walking and not args.standing and not args.sitstand:
@@ -1500,6 +1518,8 @@ def main():
         mouth_owner=args.mouth_owner,
         kick_duration=args.kick_duration,
         roulade_duration=args.roulade_duration,
+        backend=args.backend,
+        ov_device=args.ov_device,
     )
     policy.set_vel_cmd(args.lin_vel_x, args.lin_vel_y, args.ang_vel_z)
 

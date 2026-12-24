@@ -352,5 +352,7 @@ if __name__ == "__main__":
         entities={"robot": MICRODUCK_WALK_ROBOT_CFG},
     )
 
-    scene = Scene(SCENE_CFG, device="cuda:0")
+    from mjlab_microduck.intel.device import default_warp_device
+
+    scene = Scene(SCENE_CFG, device=default_warp_device())
     viewer.launch(scene.compile())

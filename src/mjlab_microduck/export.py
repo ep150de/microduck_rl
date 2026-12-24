@@ -45,6 +45,10 @@ class ExportConfig:
     # Who writes the mouth servo on the robot (ONNX metadata `mouth`, see `layout.MOUTH_OWNERS`).
     # "robot" unless this policy was trained and checked to drive the beak itself.
     mouth: Literal["robot", "policy"] = "robot"
+    # Optional OpenVINO IR export (.xml + .bin) alongside the baked-normalizer ONNX.
+    openvino: bool = False
+    openvino_fp16: bool = False
+    openvino_device: str = "CPU"
 
     # Internal flag used by demo script.
     _demo_mode: tyro.conf.Suppress[bool] = False
@@ -274,6 +278,20 @@ def run_export(task_id: str, cfg: ExportConfig) -> ExportResult:
     attach_metadata_to_onnx(onnx_path, metadata)
 
     print(f"Written {onnx_path}")
+
+    if cfg.openvino:
+        from mjlab_microduck.intel.openvino import export_onnx_to_openvino
+
+        ov_info = export_onnx_to_openvino(
+            onnx_path,
+            fp16=cfg.openvino_fp16,
+            devices=(cfg.openvino_device,),
+        )
+        print(
+            f"Written OpenVINO IR {ov_info['xml_path']} "
+            f"(max_abs_diff={ov_info.get('max_abs_diff', float('nan')):.2e}, "
+            f"latency_ms={ov_info['latency_ms']})"
+        )
 
     env.close()
     return ExportResult(

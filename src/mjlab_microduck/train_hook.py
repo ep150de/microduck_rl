@@ -58,6 +58,24 @@ def maybe_init_checkpoint() -> None:
     install_init_checkpoint_patch()
 
 
+def maybe_resolve_device() -> None:
+    """Resolve `--device {auto,cuda,xpu,cpu}` and fall back cleanly when no CUDA GPU exists.
+
+    Runs AFTER `maybe_submit_to_hf_jobs()`, so `--hf-jobs` submissions forward flags
+    untouched to the remote GPU job. Keeps `train_cli.py` identical to mjlab's shim.
+    """
+    if not _invoked_as_train():
+        return
+    from mjlab_microduck.intel.device import resolve_train_device_argv
+
+    new_argv, xpu_device = resolve_train_device_argv(sys.argv[1:])
+    sys.argv[1:] = new_argv
+    if xpu_device is not None:
+        from mjlab_microduck.intel.xpu_hybrid import install_xpu_hybrid_runner_patch
+
+        install_xpu_hybrid_runner_patch(policy_device=xpu_device)
+
+
 def maybe_submit_to_hf_jobs() -> None:
     """Consume `--hf-jobs` and exit the process; a no-op without the flag.
 

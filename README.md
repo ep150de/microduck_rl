@@ -55,7 +55,18 @@ uv run train Mjlab-Velocity-Flat-MicroDuck --env.scene.num-envs 4096 \
 ```
 
 No GPU? Add `--hf-jobs` to any train command to run it on Hugging Face Jobs
-instead of locally (see [scripts/hf/README.md](scripts/hf/README.md)).
+instead of locally (see [scripts/hf/README.md](scripts/hf/README.md)), or run
+locally on **Intel CPU / Intel Arc XPU / OpenVINO** (see
+[docs/intel.md](docs/intel.md)):
+
+```bash
+# smoke-test on CPU or Intel Arc XPU (no CUDA required)
+uv run train Mjlab-Velocity-Flat-MicroDuck --env.scene.num-envs 64 --agent.max_iterations 5 --device cpu
+
+# run inference with OpenVINO on Intel CPU, Arc GPU, or AI Boost NPU
+uv run --extra intel scripts/infer_policy.py --walking output.onnx --backend openvino --ov-device CPU
+uv run --extra intel scripts/export_openvino.py output.onnx --devices CPU GPU NPU
+```
 
 ## Tasks
 

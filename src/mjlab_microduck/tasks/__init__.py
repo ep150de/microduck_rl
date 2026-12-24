@@ -1,4 +1,8 @@
-from mjlab_microduck.train_hook import maybe_init_checkpoint, maybe_submit_to_hf_jobs
+from mjlab_microduck.train_hook import (
+    maybe_init_checkpoint,
+    maybe_resolve_device,
+    maybe_submit_to_hf_jobs,
+)
 
 # `train <task> ... --hf-jobs` submits to HF Jobs and exits here, before any
 # of the cfg imports below: this module is what mjlab's plugin loader pulls
@@ -8,6 +12,8 @@ maybe_submit_to_hf_jobs()
 # `--init-checkpoint <path | hf://bundle>`: resume/warm-start from a shared training bundle
 # (checkpoints.py, docs/training_checkpoints.md). A no-op without the flag.
 maybe_init_checkpoint()
+# `--device {auto,cuda,xpu,cpu}` and automatic non-CUDA fallback (Intel CPU/Arc XPU, macOS).
+maybe_resolve_device()
 
 from mjlab.tasks.registry import register_mjlab_task
 from mjlab.tasks.velocity.rl import VelocityOnPolicyRunner
